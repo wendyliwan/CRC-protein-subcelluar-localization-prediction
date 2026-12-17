@@ -1,59 +1,55 @@
+# -*- coding: utf-8 -*-
+"""Original single-label losses plus a *correct* multi-label focal loss."""
 import torch
-import torch.nn as nn
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
+from torch import nn
+from torch.nn import functional as F
 
-class WeightedFocalLoss ( nn.Module ):
-    def __init__(self , alpha=None , gamma=2 , reduction='mean'):
-        super ( WeightedFocalLoss , self ).__init__ ()
-        self.alpha = alpha  # 可以是每个类别的权重张量
+class WeightedFocalLoss(nn.Module):
+    """Original code-compatible single-label focal loss (integer class targets)."""
+    def __init__(self, alpha=None, gamma=2, reduction="mean"):
+        super().__init__()
+        self.register_buffer("alpha", alpha if isinstance(alpha, torch.Tensor) else None)
         self.gamma = gamma
         self.reduction = reduction
+    def forward(self, inputs, targets):
+        ce = F.cross_entropy(inputs, targets, reduction="none", weight=self.alpha)
+        pt = torch.exp(-ce)
+        losses = (1 - pt).pow(self.gamma) * ce
+        if self.reduction == "mean":
+            return losses.mean()
+        if self.reduction == "sum":
+            return losses.sum()
+        return losses
 
-    def forward(self , inputs , targets):
-        # 计算交叉熵损失
-        ce_loss = F.cross_entropy ( inputs , targets , reduction='none' , weight=self.alpha )
+class FocalLoss(nn.Module):
+    """Original code-compatible single-label focal loss."""
+    def __init__(self, alpha=1, gamma=2, reduction="mean"):
+        super().__init__()
+        self.alpha, self.gamma, self.reduction = alpha, gamma, reduction
+    def forward(self, inputs, targets):
+        ce = F.cross_entropy(inputs, targets, reduction="none")
+        losses = self.alpha * (1 - torch.exp(-ce)).pow(self.gamma) * ce
+        if self.reduction == "mean":
+            return losses.mean()
+        if self.reduction == "sum":
+            return losses.sum()
+        return losses
 
-        # 获取预测概率
-        p_t = torch.exp ( -ce_loss )
-
-        # 计算Focal Loss
-        focal_loss = (1 - p_t) ** self.gamma * ce_loss
-
-        if self.reduction == 'mean':
-            return focal_loss.mean ()
-        elif self.reduction == 'sum':
-            return focal_loss.sum ()
-        else:
-            return focal_loss
-
-
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-
-
-class FocalLoss ( nn.Module ):
-    def __init__(self , alpha=1 , gamma=2 , reduction='mean'):
-        super ( FocalLoss , self ).__init__ ()
-        self.alpha = alpha
-        self.gamma = gamma
-        self.reduction = reduction
-
-    def forward(self , inputs , targets):
-        # 计算交叉熵损失
-        ce_loss = F.cross_entropy ( inputs , targets , reduction='none' )
-
-        # 获取预测概率
-        p_t = torch.exp ( -ce_loss )
-
-        # 计算Focal Loss
-        focal_loss = self.alpha * (1 - p_t) ** self.gamma * ce_loss
-
-        if self.reduction == 'mean':
-            return focal_loss.mean ()
-        elif self.reduction == 'sum':
-            return focal_loss.sum ()
-        else:
-            return focal_loss
+class MultiLabelFocalLoss(nn.Module):
+    """Independent sigmoid/focal loss for 7 *multi-hot* labels."""
+    def __init__(self, gamma=2.0, pos_weight=None, reduction="mean"):
+        super().__init__()
+        self.gamma, self.reduction = gamma, reduction
+        self.register_buffer("pos_weight", pos_weight)
+    def forward(self, logits, targets):
+        targets = targets.float()
+        bce = F.binary_cross_entropy_with_logits(
+            logits, targets, reduction="none", pos_weight=self.pos_weight)
+        pt = torch.exp(-F.binary_cross_entropy_with_logits(
+            logits, targets, reduction="none"))
+        loss = ((1 - pt) ** self.gamma) * bce
+        if self.reduction == "sum":
+            return loss.sum()
+        if self.reduction == "none":
+            return loss
+        return loss.mean()
